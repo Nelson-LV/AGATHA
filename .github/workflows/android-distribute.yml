@@ -80,6 +80,15 @@ jobs:
       - name: Build, lint and unit tests
         run: ./gradlew assembleDebug lintDebug testDebugUnitTest --stacktrace
 
+      # Sin key la build igual sale, pero el backend le responderá 401: que se note en el resumen.
+      - name: Check backend API key
+        env:
+          AGATHA_API_KEY: ${{ steps.variant.outputs.task == 'Release' && secrets.AGATHA_API_KEY_PROD || secrets.AGATHA_API_KEY_QA }}
+        run: |
+          if [ -z "$AGATHA_API_KEY" ]; then
+            echo "::warning::Falta el secret AGATHA_API_KEY_QA/AGATHA_API_KEY_PROD: esta versión recibirá 401 del backend."
+          fi
+
       - name: Build and upload to Firebase App Distribution
         env:
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
