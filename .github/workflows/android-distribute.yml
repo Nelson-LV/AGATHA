@@ -4,7 +4,8 @@
 # Primero corre build, lint y pruebas: si fallan no se distribuye nada.
 # Secrets (Settings > Secrets and variables > Actions): GOOGLE_SERVICES_JSON,
 # FIREBASE_SERVICE_ACCOUNT_JSON, RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD,
-# RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD.
+# RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD, AGATHA_API_KEY_QA y AGATHA_API_KEY_PROD (key de la app
+# para el backend, docs/MOBILE_AUTH_GUIDE.md: QA para develop, PROD para master).
 name: Android distribution
 
 on:
@@ -84,6 +85,8 @@ jobs:
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          # Fija en la build: release lleva la key de producción y QA la de pruebas.
+          AGATHA_API_KEY: ${{ steps.variant.outputs.task == 'Release' && secrets.AGATHA_API_KEY_PROD || secrets.AGATHA_API_KEY_QA }}
         run: >
           ./gradlew assemble${{ steps.variant.outputs.task }}
           appDistributionUpload${{ steps.variant.outputs.task }} --stacktrace
