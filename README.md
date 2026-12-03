@@ -54,6 +54,12 @@ clave de Google Maps:
 ```properties
 sdk.dir=/ruta/a/tu/Android/Sdk
 MAPS_API_KEY=
+# Key de la app para el backend (encabezado X-API-Key). La entrega el equipo de backend
+# por canal privado: la de pruebas para debug/QA, la de producción solo para el release.
+AGATHA_API_KEY=
 ```
 
-`local.properties` nunca se sube al repositorio (ver `.gitignore`).
+`local.properties` nunca se sube al repositorio (ver `.gitignore`). Sin `AGATHA_API_KEY` la
+app compila igual, pero el backend responde 401 y la app muestra "Actualice la aplicación"
+(ver `docs/MOBILE_AUTH_GUIDE.md`). En el CI la key sale de los secrets `AGATHA_API_KEY_QA`
+(develop) y `AGATHA_API_KEY_PROD` (master).

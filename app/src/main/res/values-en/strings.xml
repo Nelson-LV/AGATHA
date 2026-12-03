@@ -452,4 +452,9 @@
         <item quantity="one">%d alert</item>
         <item quantity="other">%d alerts</item>
     </plurals>
+
+    <!-- App key rejected by the backend (401, MOBILE_AUTH_GUIDE.md § 4) -->
+    <string name="app_update_required_title">Update the app</string>
+    <string name="app_update_required_message">Update the app to keep receiving data. This version is no longer accepted by the AGATHA platform.</string>
+    <string name="app_update_required_ok">Got it</string>
 </resources>

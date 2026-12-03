@@ -481,4 +481,9 @@
         <item quantity="one">%d alerta</item>
         <item quantity="other">%d alertas</item>
     </plurals>
+
+    <!-- Key de la app rechazada por el backend (401, MOBILE_AUTH_GUIDE.md § 4) -->
+    <string name="app_update_required_title">Actualice la aplicación</string>
+    <string name="app_update_required_message">Actualice la aplicación para seguir recibiendo datos. Esta versión ya no es aceptada por la plataforma AGATHA.</string>
+    <string name="app_update_required_ok">Entendido</string>
 </resources>

@@ -40,6 +40,19 @@ fun releaseSecret(name: String): String? =
     localProperties.getProperty(name)?.trim()?.takeIf { it.isNotEmpty() }
         ?: System.getenv(name)?.trim()?.takeIf { it.isNotEmpty() }
 val releaseStoreFile: String? = releaseSecret("RELEASE_STORE_FILE")
+
+// Key de la app para el backend (encabezado X-API-Key, docs/MOBILE_AUTH_GUIDE.md). Es
+// fija por build y NUNCA va en el repositorio: AGATHA_API_KEY en local.properties o en una
+// variable de entorno (el CI la toma de los secrets AGATHA_API_KEY_QA / AGATHA_API_KEY_PROD).
+// Sin ella la app compila y sale sin el encabezado: el backend lo acepta mientras la key no sea
+// obligatoria; después responderá 401 y la app pedirá actualizarla.
+val agathaApiKey: String = releaseSecret("AGATHA_API_KEY") ?: ""
+if (agathaApiKey.isNotEmpty() && !Regex("[A-Za-z0-9_-]{43}").matches(agathaApiKey)) {
+    throw GradleException(
+        "AGATHA_API_KEY no tiene el formato de la key del backend (43 caracteres: letras, " +
+            "números, - y _, sin comillas ni prefijo). Revisa local.properties o la variable de entorno.",
+    )
+}
 val releaseSigningSecrets =
     listOf("RELEASE_STORE_FILE", "RELEASE_STORE_PASSWORD", "RELEASE_KEY_ALIAS", "RELEASE_KEY_PASSWORD")
 
@@ -52,6 +65,12 @@ if (missingSigningSecrets.isNotEmpty() && gradle.startParameter.taskNames.any { 
     throw GradleException(
         "Falta la firma de release (${missingSigningSecrets.joinToString()}). Configúrala en " +
             "local.properties o en variables de entorno: ver docs/PUBLICACION_GOOGLE_PLAY.md.",
+    )
+}
+if (agathaApiKey.isEmpty() && gradle.startParameter.taskNames.any { signedVariantTask.containsMatchIn(it) }) {
+    logger.warn(
+        "AGATHA_API_KEY no está configurada: esta build saldrá sin la key del backend y recibirá " +
+            "401 cuando la key sea obligatoria. Ver docs/MOBILE_AUTH_GUIDE.md.",
     )
 }
 
@@ -87,6 +106,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resValue("string", "google_maps_key", mapsApiKey)
         buildConfigField("String", "AGATHA_API_BASE_URL", "\"$agathaApiBaseUrl\"")
+        buildConfigField("String", "AGATHA_API_KEY", "\"$agathaApiKey\"")
     }
 
     signingConfigs {
