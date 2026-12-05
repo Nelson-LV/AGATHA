@@ -7,7 +7,9 @@ import androidx.lifecycle.viewModelScope
 import com.hivend.agatha.R
 import com.hivend.agatha.core.device.DeviceOriginProvider
 import com.hivend.agatha.core.navigation.AgathaDestination
+import com.hivend.agatha.domain.model.ActionConflict
 import com.hivend.agatha.domain.model.Alert
+import com.hivend.agatha.domain.model.DetailFocus
 import com.hivend.agatha.domain.model.AlertClassification
 import com.hivend.agatha.domain.model.AlertFailure
 import com.hivend.agatha.domain.model.AlertResult
@@ -57,6 +59,10 @@ data class AlertDetailUiState(
     val observationDraft: String = "",
     val savingObservation: Boolean = false,
     val classifying: Boolean = false,
+    /** Conflictos de la cola de esta alerta que el técnico aún no vio (RN-18). */
+    val conflicts: List<ActionConflict> = emptyList(),
+    /** Hora de los datos guardados en el celular, para "Sin conexión · datos al …". */
+    val cachedAt: java.time.Instant? = null,
 ) {
     val canAddObservation: Boolean get() = observationDraft.isNotBlank() && !savingObservation
 }
@@ -71,6 +77,9 @@ class AlertDetailViewModel @Inject constructor(
 
     val alertId: String =
         checkNotNull(savedStateHandle[AgathaDestination.AlertDetail.ARG_ALERT_ID])
+
+    /** A dónde llevar el detalle si se abrió desde un push; null al abrirlo desde la app. */
+    val focus: DetailFocus? = detailFocusOf(savedStateHandle[AgathaDestination.AlertDetail.ARG_FOCUS])
 
     private data class Local(
         val loading: Boolean = true,
@@ -110,6 +119,10 @@ class AlertDetailViewModel @Inject constructor(
             pendingReportIds = pendingIds,
             classificationPendingSync = pendingSync,
         )
+    }.combine(alertRepository.observeConflicts(alertId)) { state, conflicts ->
+        state.copy(conflicts = conflicts)
+    }.combine(alertRepository.observeLastUpdate()) { state, cachedAt ->
+        state.copy(cachedAt = cachedAt)
     }.combine(local) { state, local ->
         state.copy(
             loading = local.loading,
@@ -139,6 +152,11 @@ class AlertDetailViewModel @Inject constructor(
     }
 
     /** Agrega la observación escrita (no se edita después). Si falla, el texto se conserva. */
+    /** "Entendido" en el aviso de conflicto: deja de mostrarse aquí y en Sincronización. */
+    fun acknowledgeConflicts() {
+        viewModelScope.launch { alertRepository.acknowledgeConflicts(alertId) }
+    }
+
     fun addObservation() {
         val draft = local.value.observationDraft.trim()
         if (draft.isEmpty() || local.value.savingObservation) return
@@ -186,4 +204,10 @@ class AlertDetailViewModel @Inject constructor(
         AlertClassification.CONFIRMED -> R.string.alert_classify_conflict_confirmed
         AlertClassification.FALSE_ALARM -> R.string.alert_classify_conflict_false_alarm
     }
+}
+
+/** El argumento `focus` de la ruta: un `messageId` numérico, o cualquier otro valor = el tramo vigente. */
+internal fun detailFocusOf(arg: String?): DetailFocus? = when {
+    arg.isNullOrBlank() -> null
+    else -> arg.trim().toLongOrNull()?.let { DetailFocus.Message(it) } ?: DetailFocus.CurrentSegment
 }

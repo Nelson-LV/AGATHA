@@ -6,9 +6,15 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import com.hivend.agatha.data.local.alert.AlertActionDao
 import com.hivend.agatha.data.local.alert.AlertActionEntity
+import com.hivend.agatha.data.local.alert.AlertConflictDao
+import com.hivend.agatha.data.local.alert.AlertConflictEntity
 import com.hivend.agatha.data.local.alert.InspectionPhotoEntity
 import com.hivend.agatha.data.local.alert.InspectionReportDao
 import com.hivend.agatha.data.local.alert.InspectionReportEntity
+import com.hivend.agatha.data.local.cache.CacheInfoEntity
+import com.hivend.agatha.data.local.cache.CachedAlertEntity
+import com.hivend.agatha.data.local.cache.CachedDeviceEntity
+import com.hivend.agatha.data.local.cache.OfflineCacheDao
 import com.hivend.agatha.data.local.sync.SyncQueueDao
 import com.hivend.agatha.data.local.sync.SyncQueueEntity
 
@@ -27,9 +33,17 @@ import com.hivend.agatha.data.local.sync.SyncQueueEntity
         AlertActionEntity::class,
         InspectionReportEntity::class,
         InspectionPhotoEntity::class,
+        AlertConflictEntity::class,
+        CachedAlertEntity::class,
+        CachedDeviceEntity::class,
+        CacheInfoEntity::class,
     ],
-    version = 3,
-    autoMigrations = [AutoMigration(from = 1, to = 2)],
+    version = 5,
+    autoMigrations = [
+        AutoMigration(from = 1, to = 2),
+        AutoMigration(from = 3, to = 4),
+        AutoMigration(from = 4, to = 5),
+    ],
 )
 @TypeConverters(Converters::class)
 abstract class AgathaDatabase : RoomDatabase() {
@@ -39,6 +53,10 @@ abstract class AgathaDatabase : RoomDatabase() {
     abstract fun alertActionDao(): AlertActionDao
 
     abstract fun inspectionReportDao(): InspectionReportDao
+
+    abstract fun alertConflictDao(): AlertConflictDao
+
+    abstract fun offlineCacheDao(): OfflineCacheDao
 
     companion object {
         const val NAME = "agatha.db"

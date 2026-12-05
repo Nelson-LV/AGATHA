@@ -35,6 +35,7 @@
     <string name="connectivity_online">Conectado</string>
     <string name="connectivity_connected_synced">Conectado · Sincronizado %1$s</string>
     <string name="connectivity_offline_local_data">Sin conexión · mostrando datos locales</string>
+    <string name="connectivity_offline_data_at">Sin conexión · datos al %1$s</string>
     <string name="connectivity_offline_saved_locally">Sin conexión · se guarda localmente</string>
     <plurals name="connectivity_offline_pending">
         <item quantity="one">Sin conexión · %d pendiente por sincronizar</item>
@@ -65,6 +66,7 @@
     <string name="alert_event_leak">Fuga</string>
     <string name="alert_event_movement">Movimiento</string>
     <string name="alert_event_leak_and_movement">Fuga y Movimiento</string>
+    <string name="alert_event_unknown">Evento</string>
 
     <!-- Clasificación y estado de gestión (RN-06) -->
     <string name="classification_confirmed">Confirmada</string>
@@ -92,6 +94,10 @@
 
     <!-- Bandeja de alertas -->
     <string name="inbox_my_alerts">Mis alertas</string>
+    <plurals name="inbox_unclassified_count">
+        <item quantity="one">%d sin clasificar</item>
+        <item quantity="other">%d sin clasificar</item>
+    </plurals>
     <plurals name="inbox_active_count">
         <item quantity="one">%d activa</item>
         <item quantity="other">%d activas</item>
@@ -129,6 +135,27 @@
     <string name="alert_detail_no_reports">Todavía no hay reportes de inspección para esta alerta.</string>
     <string name="alert_detail_pending_sync">Pendiente de sincronizar</string>
     <string name="alert_detail_report_maintenance">Mantenimiento: %1$s</string>
+    <string name="alert_detail_messages_title">Mensajes por nivel</string>
+    <string name="alert_detail_messages_empty">Aún no hay mensajes de esta alerta.</string>
+    <string name="alert_detail_messages_filter_all">Todos</string>
+    <string name="alert_detail_messages_filter_empty">No hay tramos de este nivel.</string>
+    <string name="alert_detail_segment_range" translatable="false">%1$s – %2$s</string>
+    <string name="alert_detail_segment_now">ahora</string>
+    <string name="alert_detail_segment_opened">abrió</string>
+    <string name="alert_detail_segment_up">subió</string>
+    <string name="alert_detail_segment_down">bajó</string>
+    <string name="alert_detail_segment_reactivated">se reactivó</string>
+    <string name="alert_detail_segment_unknown_level">Nivel</string>
+    <string name="alert_detail_message_expand">Ver resumen</string>
+    <string name="alert_detail_message_collapse">Ocultar resumen</string>
+    <string name="alert_detail_add_label">Agregar etiqueta</string>
+    <string name="alert_detail_duration">Duración</string>
+    <plurals name="alert_detail_duration_hours">
+        <item quantity="one">%d h</item>
+        <item quantity="other">%d h</item>
+    </plurals>
+    <string name="alert_detail_max_indicator">Indicador máximo</string>
+    <string name="alert_detail_reactivations">Reactivaciones</string>
     <string name="alert_detail_new_inspection_report">Nuevo reporte de inspección</string>
     <string name="alert_detail_classify_dialog_title">¿Clasificar como “%1$s”?</string>
     <string name="alert_detail_classify_dialog_text">La clasificación se guarda de inmediato y no se puede cambiar después. Luego podrás agregar la etiqueta, observaciones, mantenimiento y fotos en el reporte de inspección.</string>
@@ -237,6 +264,10 @@
     <string name="sync_retry">Reintentar</string>
     <string name="sync_conflict_local">TU CAMBIO (LOCAL)</string>
     <string name="sync_conflict_server">CAMBIO DEL SERVIDOR</string>
+    <string name="conflict_title">Conflicto en %1$s</string>
+    <string name="conflict_classification_description">Otro operador clasificó esta alerta antes. Prevalece su clasificación; la tuya quedó guardada como observación.</string>
+    <string name="conflict_tag_description">Otro operador etiquetó esta alerta antes. Prevalece su etiqueta; la tuya quedó guardada como observación.</string>
+    <string name="conflict_server_unknown">Ver el detalle de la alerta</string>
     <string name="sync_understood">Entendido</string>
     <string name="sync_now">Sincronizar ahora</string>
     <string name="sync_last_success">Última sincronización correcta: %1$s</string>
@@ -250,6 +281,7 @@
     <string name="sync_retry_offline">Sin conexión. Se sincronizará automáticamente al recuperarla.</string>
     <string name="sync_nothing_pending">No hay registros pendientes por sincronizar.</string>
     <string name="sync_last_success_never">Todavía no hay una sincronización correcta.</string>
+    <string name="sync_device_id">Identificador de este celular: %1$s</string>
     <string name="sync_record_registered">Registrado %1$s</string>
     <string name="sync_error_no_connection">Sin conexión</string>
     <string name="sync_error_server">El servidor respondió con error %1$d</string>
@@ -316,9 +348,15 @@
     <string name="devices_empty">La plataforma todavía no tiene dispositivos registrados.</string>
 
     <!-- Push de alertas (HU-4.1) -->
-    <string name="push_channel_alerts_id" translatable="false">agatha_alerts</string>
+    <!-- Canal para un push con "notification" que la app no arma (debe ser el id de LevelChannel.RED). -->
+    <string name="push_channel_default_id" translatable="false">agatha_alerts_red_v1</string>
     <string name="push_channel_alerts_name">Alertas</string>
-    <string name="push_channel_alerts_description">Alertas nuevas y alertas que suben de nivel</string>
+    <string name="push_channel_red_name">Alertas rojas</string>
+    <string name="push_channel_red_description">Alertas nuevas o que suben a nivel Rojo. Sonido de alarma urgente.</string>
+    <string name="push_channel_orange_name">Alertas naranja</string>
+    <string name="push_channel_orange_description">Alertas nuevas o que suben a nivel Naranja. Sonido de dos tonos.</string>
+    <string name="push_channel_yellow_name">Alertas amarillas</string>
+    <string name="push_channel_yellow_description">Alertas nuevas de nivel Amarillo. Sonido de un tono suave.</string>
     <string name="push_title_new">Nueva alerta %1$s: %2$s</string>
     <string name="push_title_level_up">La alerta %1$s subió a %2$s</string>
     <string name="push_body_pk">PK %1$s</string>
@@ -360,6 +398,7 @@
     <string name="map_communication_online">En línea</string>
     <string name="map_action_view_history">Ver historial</string>
     <string name="map_action_start_inspection">Iniciar inspección</string>
+    <string name="map_no_alert_to_inspect">Este dispositivo no tiene alertas sin clasificar.</string>
     <string name="map_loading">Cargando datos del mapa</string>
     <string name="map_route_unavailable">No se pudo cargar el trazado</string>
     <string name="map_value_not_available">No disponible</string>
@@ -369,9 +408,6 @@
     <string name="history_empty_30_days">No hay eventos en los últimos 30 días</string>
     <string name="history_event_node_pk">%1$s · PK %2$s</string>
     <string name="history_filter_all_nodes">Todos los nodos</string>
-    <string name="history_filter_type">Tipo</string>
-    <string name="history_filter_classifications">Clasificaciones</string>
-    <string name="history_filter_maintenance">Mantenimientos</string>
     <string name="history_clear_filters">Limpiar filtros</string>
     <string name="history_filter_dates">Fechas</string>
     <string name="history_filter_date_range">%1$s – %2$s</string>
@@ -420,22 +456,34 @@
     <string name="history_evidence_title">Evidencia adjunta</string>
     <string name="history_evidence_detail">Fotografías: %1$d</string>
     <string name="connectivity_connected_live">Conectado · Al día</string>
-    <string name="history_site_guepsa">Güepsa – San José de Pare</string>
-    <string name="history_site_selector">Sitio</string>
-    <string name="history_site_unknown">Sitio sin catálogo</string>
-    <string name="history_sensor_selector">Historial de</string>
-    <string name="history_no_sensor_selected">Selecciona un sensor</string>
     <string name="history_alert_timestamp">%1$s · ALERTA</string>
     <string name="history_empty_alerts">No hay alertas históricas para este sensor.</string>
-    <string name="history_filter_observations">Observaciones</string>
-    <string name="history_event_timestamp">%1$s · %2$s</string>
     <string name="history_observation_title">Observación de campo</string>
     <string name="history_maintenance_completed">Completado</string>
     <string name="history_classification_event_tag_detail">%1$s · %2$s</string>
     <string name="history_classification_event_tag_other_detail">%1$s · %2$s · %3$s</string>
     <string name="history_alert_tag_detail">Etiqueta: %1$s</string>
     <string name="history_alert_tag_other_detail">Etiqueta: %1$s · %2$s</string>
-    <string name="history_open_alert_detail_action">Abrir detalle de alerta</string>
-    <string name="history_open_alert_detail_description">Abrir detalle de la alerta %1$s</string>
-    <string name="history_no_filter_results">Sin eventos para los filtros seleccionados.</string>
+    <string name="history_device_selector">Dispositivo</string>
+    <string name="history_all_devices">Todos los dispositivos</string>
+    <string name="history_filter_max_level">Nivel máximo</string>
+    <string name="history_filter_event">Evento</string>
+    <string name="history_filter_status">Estado</string>
+    <string name="history_export">Exportar</string>
+    <string name="history_export_chooser">Compartir historial de alertas</string>
+    <string name="history_export_too_many">Hay más de 10.000 alertas. Ajusta los filtros para exportar.</string>
+    <string name="history_export_needs_connection">Exportar necesita conexión.</string>
+    <string name="history_no_alert_results">Sin alertas para los filtros seleccionados.</string>
+    <string name="history_empty_all_alerts">No hay alertas en el historial.</string>
+    <string name="history_loading_more">Cargando más alertas…</string>
+    <string name="history_filter_count" translatable="false">%1$s (%2$d)</string>
+    <plurals name="history_alert_count">
+        <item quantity="one">%d alerta</item>
+        <item quantity="other">%d alertas</item>
+    </plurals>
+
+    <!-- Key de la app rechazada por el backend (401, MOBILE_AUTH_GUIDE.md § 4) -->
+    <string name="app_update_required_title">Actualice la aplicación</string>
+    <string name="app_update_required_message">Actualice la aplicación para seguir recibiendo datos. Esta versión ya no es aceptada por la plataforma AGATHA.</string>
+    <string name="app_update_required_ok">Entendido</string>
 </resources>

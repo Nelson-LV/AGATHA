@@ -4,16 +4,25 @@ import com.hivend.agatha.domain.model.Alert
 import com.hivend.agatha.domain.model.AlertClassification
 import com.hivend.agatha.domain.model.AlertEvent
 import com.hivend.agatha.domain.model.AlertLevel
+import com.hivend.agatha.domain.model.AlertMessage
+import com.hivend.agatha.domain.model.LevelSegment
+import com.hivend.agatha.domain.model.MessageKind
+import com.hivend.agatha.domain.model.SegmentOpening
 import com.hivend.agatha.domain.model.AlertObservation
+import com.hivend.agatha.domain.model.AlertServerState
+import com.hivend.agatha.domain.model.AlertState
 import com.hivend.agatha.domain.model.AlertTag
 import com.hivend.agatha.domain.model.ClassificationRecord
 import com.hivend.agatha.domain.model.LevelChange
+import com.hivend.agatha.domain.model.ManagementAction
+import com.hivend.agatha.domain.model.ManagementStatus
 import com.hivend.agatha.domain.model.ObservationKind
 import com.hivend.agatha.domain.model.Origin
 import com.hivend.agatha.domain.model.TagRecord
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
+import kotlin.math.roundToInt
 
 /** Valor de `origin` que la API espera de los envíos de la app. */
 internal const val ORIGIN_MOBILE_APP = "APP_MOVIL"
@@ -28,9 +37,32 @@ internal fun levelFromApi(value: String?): AlertLevel? = when (value) {
     else -> null
 }
 
-internal fun eventFromApi(value: String): AlertEvent? = when (value) {
+/** Un evento nuevo del backend no tumba la alerta: se muestra como evento genérico (guía §10). */
+internal fun eventFromApi(value: String?): AlertEvent = when (value) {
     "FUGA" -> AlertEvent.LEAK
     "MOVIMIENTO" -> AlertEvent.MOVEMENT
+    else -> AlertEvent.UNKNOWN
+}
+
+internal fun stateFromApi(value: String?): AlertState? = when (value) {
+    "ACTIVA" -> AlertState.ACTIVE
+    "FINALIZADA" -> AlertState.FINISHED
+    else -> null
+}
+
+internal fun managementStatusFromApi(value: String?): ManagementStatus? = when (value) {
+    "SIN_CLASIFICAR" -> ManagementStatus.UNCLASSIFIED
+    "CLASIFICADA_SIN_ETIQUETA" -> ManagementStatus.CLASSIFIED_WITHOUT_TAG
+    "CLASIFICADA_CON_ETIQUETA" -> ManagementStatus.CLASSIFIED_WITH_TAG
+    else -> null
+}
+
+/** Una acción desconocida se ignora (guía §10): la app solo dibuja los botones que conoce. */
+internal fun actionFromApi(value: String): ManagementAction? = when (value) {
+    "CONFIRM" -> ManagementAction.CONFIRM
+    "FALSE_ALERT" -> ManagementAction.FALSE_ALERT
+    "ADD_LABEL" -> ManagementAction.ADD_LABEL
+    "VIEW" -> ManagementAction.VIEW
     else -> null
 }
 
@@ -74,29 +106,91 @@ internal fun pkFromDeviceName(name: String): String = PK_PATTERN.find(name)?.val
 private const val EMPTY_DETAIL = "—"
 
 /**
- * Convierte una fila de la lista o un detalle. null si la API trae un evento o nivel que la app
- * no conoce: es mejor omitir esa alerta que mostrarla mal.
+ * Convierte una fila de la lista o un detalle, tolerando valores que la app no conoce (guía §10):
+ * un evento desconocido queda genérico y un nivel desconocido cae al otro nivel informado (máximo
+ * o actual), luego al de los tramos y por último al primero de alerta (Amarillo). Solo se omite
+ * la alerta si no trae ninguna fecha de inicio.
  */
 internal fun AlertDto.toDomain(): Alert? {
-    val event = eventFromApi(event) ?: return null
-    val max = levelFromApi(maxLevel) ?: levelFromApi(currentLevel) ?: return null
-    val started = parseInstant(startedAt) ?: return null
+    val device = device ?: return null
+    val max = levelFromApi(maxLevel) ?: levelFromApi(currentLevel)
+        ?: levels.mapNotNull { levelFromApi(it.level) }.maxOrNull() ?: AlertLevel.YELLOW
+    val started = parseInstant(startedAt) ?: parseInstant(openedAt) ?: return null
     val classificationValue = classificationFromApi(classification)
+    val deviceName = device.pk.orEmpty().trim()
     return Alert(
         id = code,
         deviceId = device.id,
-        pk = pkFromDeviceName(device.pk),
-        event = event,
+        pk = pkFromDeviceName(deviceName),
+        event = eventFromApi(event),
+        deviceName = deviceName,
         level = levelFromApi(currentLevel) ?: max,
         maxLevel = max,
-        levelTimeline = levels.mapNotNull { it.toDomain() },
+        levelTimeline = levels.sortedBy { it.seq }.mapNotNull { it.toDomain() },
+        levelSegments = levels.mapNotNull { it.toSegment() }.sortedBy { it.seq },
         startedAt = started,
         endedAt = if (inProgress) null else parseInstant(endedAt),
         indicatorValue = lastIndicatorValue,
         classification = classificationValue?.let { classificationRecord(it) },
         observations = observations.map { it.toDomain() },
+        server = serverState(),
     )
 }
+
+private fun AlertDto.serverState() = AlertServerState(
+    state = stateFromApi(state),
+    managementStatus = managementStatusFromApi(managementStatus),
+    availableActions = availableActions?.mapNotNull(::actionFromApi)?.toSet(),
+    blinking = blinking,
+    durationHours = durationHours?.roundToInt(),
+    reactivationCount = reactivationCount,
+    lastReactivatedAt = parseInstant(lastReactivatedAt),
+    openingIndicatorValue = openingIndicatorValue,
+    maxIndicatorValue = maxIndicatorValue,
+    lastEvaluatedAt = parseInstant(lastEvaluatedAt),
+)
+
+internal fun openingFromApi(value: String?): SegmentOpening = when (value) {
+    "OPEN" -> SegmentOpening.OPEN
+    "UP" -> SegmentOpening.UP
+    "DOWN" -> SegmentOpening.DOWN
+    "REACTIVATION" -> SegmentOpening.REACTIVATION
+    else -> SegmentOpening.UNKNOWN
+}
+
+internal fun messageKindFromApi(value: String?): MessageKind = when (value) {
+    "NOTIFICACION" -> MessageKind.NOTIFICATION
+    "ACTUALIZACION" -> MessageKind.UPDATE
+    "RESUMEN" -> MessageKind.SUMMARY
+    "FIN" -> MessageKind.END
+    "GESTION" -> MessageKind.MANAGEMENT
+    else -> MessageKind.UNKNOWN
+}
+
+/** Un tramo sin fecha de inicio válida no se puede ubicar en la línea de tiempo: se omite. */
+private fun LevelDto.toSegment(): LevelSegment? {
+    val start = parseInstant(startedAt) ?: return null
+    return LevelSegment(
+        seq = seq,
+        openedBy = openingFromApi(openedBy),
+        level = levelFromApi(level),
+        startedAt = start,
+        endedAt = parseInstant(endedAt),
+        // Por `at` ascendente; un mensaje sin fecha queda al final, en el orden en que llegó.
+        messages = messages.map { it.toDomain() }.sortedWith(compareBy(nullsLast()) { it.at }),
+    )
+}
+
+private fun LevelMessageDto.toDomain() = AlertMessage(
+    id = id,
+    at = parseInstant(at),
+    kind = messageKindFromApi(kind),
+    code = code,
+    level = levelFromApi(level),
+    title = title.orEmpty(),
+    body = body.orEmpty(),
+    indicatorValue = indicatorValue,
+)
 
 private fun LevelDto.toDomain(): LevelChange? {
     val level = levelFromApi(level) ?: return null
@@ -137,5 +231,9 @@ private fun AlertDto.classificationRecord(value: AlertClassification): Classific
 
 internal fun ExistingClassificationDto.toDomain(): ClassificationRecord? {
     val value = classificationFromApi(classification) ?: return null
-    return ClassificationRecord(value, parseInstant(classifiedAt), originFromApi(origin, deviceIdentifier))
+    val origin = originFromApi(origin, deviceIdentifier)
+    val tag = label?.let { tagFromApi(value, it) }?.let { tag ->
+        TagRecord(tag, if (tag.requiresDetail) otherText?.takeIf { it.isNotBlank() } ?: EMPTY_DETAIL else null, null, origin)
+    }
+    return ClassificationRecord(value, parseInstant(classifiedAt), origin, tag)
 }

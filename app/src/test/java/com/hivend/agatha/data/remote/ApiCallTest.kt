@@ -4,6 +4,8 @@ import java.time.Duration
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import com.hivend.agatha.data.remote.auth.ApiAccessMonitor
+import com.hivend.agatha.data.remote.auth.ApiKeyInterceptor
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
 import mockwebserver3.MockResponse
@@ -44,7 +46,7 @@ class ApiCallTest {
 
     private fun api(baseUrl: HttpUrl = server.url("/")): ThingApi = Retrofit.Builder()
         .baseUrl(baseUrl)
-        .client(NetworkModule.provideOkHttpClient())
+        .client(NetworkModule.provideOkHttpClient(ApiKeyInterceptor("", ApiAccessMonitor {})))
         .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
         .build()
         .create()

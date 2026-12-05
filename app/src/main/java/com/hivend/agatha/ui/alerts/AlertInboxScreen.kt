@@ -1,6 +1,5 @@
 package com.hivend.agatha.ui.alerts
 
-import com.hivend.agatha.domain.model.ManagementStatus
 import com.hivend.agatha.ui.components.levelColor
 import com.hivend.agatha.ui.components.agathaCard
 import androidx.compose.runtime.ReadOnlyComposable
@@ -45,7 +44,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.Duration
 import java.time.Instant
 import com.hivend.agatha.domain.model.Alert
-import com.hivend.agatha.domain.model.AlertLevel
 import com.hivend.agatha.ui.components.AgathaHeader
 import com.hivend.agatha.ui.components.ConnectivityBar
 import com.hivend.agatha.ui.components.LocalOnline
@@ -58,6 +56,7 @@ import com.hivend.agatha.ui.components.StatusChip
 import com.hivend.agatha.ui.components.formatDateTime
 import com.hivend.agatha.ui.components.LevelChip
 import com.hivend.agatha.ui.components.labelRes
+import com.hivend.agatha.ui.components.deviceLocation
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.pluralStringResource
 import com.hivend.agatha.R
@@ -89,7 +88,9 @@ fun AlertInboxScreen(
         ConnectivityBar(
             connected = online && failure == null,
             message = when {
-                !online || failure != null -> stringResource(R.string.connectivity_offline_local_data)
+                !online || failure != null -> state.cachedAt
+                    ?.let { stringResource(R.string.connectivity_offline_data_at, formatDateTime(it)) }
+                    ?: stringResource(R.string.connectivity_offline_local_data)
                 lastSyncedAt == null -> stringResource(R.string.connectivity_syncing)
                 else -> stringResource(
                     R.string.connectivity_connected_synced,
@@ -115,6 +116,13 @@ fun AlertInboxScreen(
                     ) {
                         Text(stringResource(R.string.inbox_my_alerts), style = MaterialTheme.typography.titleLarge, color = AgathaTheme.colors.textPrimary)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            state.unclassifiedTotal?.takeIf { it > 0 }?.let { total ->
+                                StatusChip(
+                                    text = pluralStringResource(R.plurals.inbox_unclassified_count, total, total),
+                                    containerColor = AgathaTheme.colors.criticalSurface,
+                                    contentColor = AgathaTheme.colors.textPrimary,
+                                )
+                            }
                             StatusChip(
                                 text = alerts.count { it.isOngoing }.let { pluralStringResource(R.plurals.inbox_active_count, it, it) },
                                 containerColor = AgathaTheme.colors.noticeContainer,
@@ -165,8 +173,8 @@ fun AlertInboxScreen(
 
 @Composable
 internal fun AlertCard(alert: Alert, onClick: () -> Unit) {
-    // Una alerta roja sin clasificar se tiñe, como la tarjeta "Nueva" de la web: es lo primero que debe verse.
-    val highlighted = alert.level == AlertLevel.RED && alert.managementStatus == ManagementStatus.UNCLASSIFIED
+    // `blinking` del backend (ACTIVA + ROJO + Sin clasificar) se tiñe, como la tarjeta "Nueva" de la web.
+    val highlighted = alert.isBlinking
     // Como la tarjeta de alerta de la web: franja de nivel, evento, inicio y "Disp. · PK · Municipio".
     Column(
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -191,7 +199,7 @@ internal fun AlertCard(alert: Alert, onClick: () -> Unit) {
             Text(alert.id, style = MaterialTheme.typography.labelMedium, color = AgathaTheme.colors.textSecondary)
         }
         Text(
-            stringResource(R.string.alert_list_location, alert.sensorId, alert.pk),
+            alert.deviceLocation(),
             style = MaterialTheme.typography.bodyMedium,
             color = AgathaTheme.colors.textSecondary,
         )

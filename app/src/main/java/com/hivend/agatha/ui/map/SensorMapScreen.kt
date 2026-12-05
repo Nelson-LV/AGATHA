@@ -60,6 +60,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import com.hivend.agatha.R
+import com.hivend.agatha.ui.components.formatDateTime
 import com.hivend.agatha.domain.model.SensorNode
 import com.hivend.agatha.domain.model.SensorNodeStatus
 import com.hivend.agatha.ui.components.AgathaHeader
@@ -77,6 +78,7 @@ import java.util.Locale
 fun SensorMapScreen(
     onViewHistory: (String) -> Unit,
     modifier: Modifier = Modifier,
+    /** Abre el detalle de la alerta (id) que se va a inspeccionar, como desde Alertas. */
     onStartInspection: (String) -> Unit = {},
     viewModel: MapViewModel = hiltViewModel(),
 ) {
@@ -94,8 +96,13 @@ fun SensorMapScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(stringResource(R.string.map_title), style = MaterialTheme.typography.titleMedium)
+            val cachedAt = state.cachedAt
             Text(
-                stringResource(if (state.isOffline) R.string.map_status_offline else R.string.map_status_online),
+                when {
+                    state.isOffline && cachedAt != null ->
+                        stringResource(R.string.connectivity_offline_data_at, formatDateTime(cachedAt))
+                    else -> stringResource(if (state.isOffline) R.string.map_status_offline else R.string.map_status_online)
+                },
                 color = if (state.isOffline) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
@@ -124,6 +131,7 @@ fun SensorMapScreen(
                 selectedNodeId = state.selectedNode?.id,
                 onNodeTap = viewModel::selectNode,
                 modifier = Modifier.matchParentSize().clipToBounds(),
+                blinkingNodeIds = state.blinkingNodeIds,
             )
 
             if (state.isLoading || state.isRouteLoading) {
@@ -163,7 +171,14 @@ fun SensorMapScreen(
                 node = node,
                 telemetryLoaded = state.telemetryLoaded,
                 onViewHistory = { onViewHistory(node.id) },
-                onStartInspection = { onStartInspection(node.id) },
+                inspectionAvailable = state.inspectionAlertId != null,
+                onStartInspection = {
+                    state.inspectionAlertId?.let { alertId ->
+                        // Al volver del detalle el mapa se ve sin la hoja abierta.
+                        viewModel.clearSelection()
+                        onStartInspection(alertId)
+                    }
+                },
             )
         }
     }
@@ -237,6 +252,7 @@ private fun NodeDetailsSheet(
     node: SensorNode,
     telemetryLoaded: Boolean,
     onViewHistory: () -> Unit,
+    inspectionAvailable: Boolean,
     onStartInspection: () -> Unit,
 ) {
     val configuration = LocalConfiguration.current
@@ -296,8 +312,16 @@ private fun NodeDetailsSheet(
         Button(onClick = onViewHistory, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.map_action_view_history))
         }
-        OutlinedButton(onClick = onStartInspection, modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(onClick = onStartInspection, enabled = inspectionAvailable, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.map_action_start_inspection))
+        }
+        if (!inspectionAvailable) {
+            Text(
+                stringResource(R.string.map_no_alert_to_inspect),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }

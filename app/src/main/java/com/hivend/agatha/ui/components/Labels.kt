@@ -3,12 +3,16 @@ package com.hivend.agatha.ui.components
 import androidx.annotation.StringRes
 import com.hivend.agatha.R
 import com.hivend.agatha.core.navigation.AgathaDestination.BottomTab
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
+import com.hivend.agatha.domain.model.Alert
 import com.hivend.agatha.domain.model.AlertClassification
 import com.hivend.agatha.domain.model.AlertEvent
 import com.hivend.agatha.domain.model.AlertLevel
 import com.hivend.agatha.domain.model.AlertTag
 import com.hivend.agatha.domain.model.ManagementStatus
 import com.hivend.agatha.domain.model.Origin
+import com.hivend.agatha.domain.model.SegmentOpening
 import com.hivend.agatha.domain.model.SensorType
 import com.hivend.agatha.domain.model.MaintenanceType
 import com.hivend.agatha.domain.model.EventType
@@ -53,6 +57,7 @@ fun AlertEvent.labelRes(): Int = when (this) {
     AlertEvent.LEAK -> R.string.alert_event_leak
     AlertEvent.MOVEMENT -> R.string.alert_event_movement
     AlertEvent.LEAK_AND_MOVEMENT -> R.string.alert_event_leak_and_movement
+    AlertEvent.UNKNOWN -> R.string.alert_event_unknown
 }
 
 @StringRes
@@ -189,4 +194,23 @@ fun telemetryVariableLabelRes(key: String): Int? = when (key) {
     "roll" -> R.string.telemetry_variable_roll
     "aceleracion" -> R.string.telemetry_variable_acceleration
     else -> null
+}
+
+/**
+ * "Disp. · PK" de una alerta con el nombre del backend tal cual ("Sensor PK34-470"). Si el nombre
+ * ya incluye el PK no se repite.
+ */
+@Composable
+fun Alert.deviceLocation(): String =
+    if (pk.isBlank() || displayName.replace(" ", "").contains(pk)) displayName
+    else stringResource(R.string.alert_list_location, displayName, pk)
+
+/** Cómo empezó un tramo de nivel (guía §6.1); null si el backend manda un valor desconocido. */
+@StringRes
+fun SegmentOpening.labelRes(): Int? = when (this) {
+    SegmentOpening.OPEN -> R.string.alert_detail_segment_opened
+    SegmentOpening.UP -> R.string.alert_detail_segment_up
+    SegmentOpening.DOWN -> R.string.alert_detail_segment_down
+    SegmentOpening.REACTIVATION -> R.string.alert_detail_segment_reactivated
+    SegmentOpening.UNKNOWN -> null
 }

@@ -3,6 +3,8 @@ package com.hivend.agatha.data.remote.devices
 import com.hivend.agatha.data.remote.ApiResult
 import com.hivend.agatha.data.remote.NetworkModule
 import com.hivend.agatha.data.remote.apiCall
+import com.hivend.agatha.data.remote.auth.ApiAccessMonitor
+import com.hivend.agatha.data.remote.auth.ApiKeyInterceptor
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -34,7 +36,7 @@ class DevicesApiTest {
         server.enqueue(MockResponse.Builder().code(204).build())
         val api: DevicesApi = Retrofit.Builder()
             .baseUrl(server.url("/"))
-            .client(NetworkModule.provideOkHttpClient())
+            .client(NetworkModule.provideOkHttpClient(ApiKeyInterceptor("", ApiAccessMonitor {})))
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
             .build()
             .create()

@@ -3,7 +3,10 @@ package com.hivend.agatha.data.repository
 import com.hivend.agatha.data.local.alert.AlertActionEntity
 import com.hivend.agatha.data.local.alert.AlertOutbox
 import com.hivend.agatha.data.remote.ApiResult
+import com.hivend.agatha.data.remote.alerts.ActiveAlertsDto
+import com.hivend.agatha.data.remote.alerts.ActivePointDto
 import com.hivend.agatha.data.remote.alerts.AlertDto
+import com.hivend.agatha.data.remote.alerts.DeviceAlertsDto
 import com.hivend.agatha.data.remote.alerts.AlertPageDto
 import com.hivend.agatha.data.remote.alerts.AlertPendingDto
 import com.hivend.agatha.data.remote.alerts.AlertsApi
@@ -66,19 +69,65 @@ class RemoteAlertRepositoryTest {
             if (offline) throw IOException("no network")
         }
 
-        override suspend fun alerts(device: String?, page: Int?): AlertPageDto {
+        override suspend fun alerts(
+            device: String?,
+            page: Int?,
+            from: String?,
+            to: String?,
+            maxLevel: String?,
+            event: String?,
+            status: String?,
+        ): AlertPageDto {
             checkNetwork()
-            val items = if (device == null) recent else recent.filter { it.device.id.toString() == device }
+            pagedCalls++
+            val items = if (device == null) recent else recent.filter { it.device?.id.toString() == device }
             return AlertPageDto(total = items.size, page = page ?: 1, pageSize = 10, items = items)
         }
 
-        override suspend fun pending(): AlertPendingDto {
+        override suspend fun export(
+            device: String?,
+            from: String?,
+            to: String?,
+            maxLevel: String?,
+            event: String?,
+            status: String?,
+        ): Response<ResponseBody> = error("Not used by these tests")
+
+        val pendingLimits = mutableListOf<Int?>()
+        var pendingTotal: Int? = null
+
+        override suspend fun pending(limit: Int?): AlertPendingDto {
             checkNetwork()
-            return AlertPendingDto(pending.size, pending)
+            pendingLimits += limit
+            return AlertPendingDto(pendingTotal ?: pending.size, pending.take(limit ?: 5))
+        }
+
+        var pagedCalls = 0
+        var detailCalls = 0
+        val deviceCalls = mutableListOf<Pair<Int, String?>>()
+        var deviceEndpointMissing = false
+        val active = mutableListOf<AlertDto>()
+        var activeFails = false
+
+        override suspend fun active(): ActiveAlertsDto {
+            checkNetwork()
+            if (activeFails) throw HttpException(Response.error<Any>(500, "{}".toResponseBody()))
+            return ActiveAlertsDto(listOf(ActivePointDto(11556, "Sensor PK34-470", "ROJO", false, active)))
+        }
+
+        override suspend fun deviceAlerts(pointId: Int, from: String?, to: String?): DeviceAlertsDto {
+            checkNetwork()
+            if (deviceEndpointMissing) throw HttpException(Response.error<Any>(404, "{}".toResponseBody()))
+            deviceCalls += pointId to from
+            // La cabecera reducida de §5.5: sin `device`, `current_level` ni `in_progress`.
+            val rows = recent.filter { it.device?.id == pointId }
+                .map { it.copy(device = null, currentLevel = null, inProgress = false, state = if (it.inProgress) "ACTIVA" else "FINALIZADA") }
+            return DeviceAlertsDto(pointId, "Sensor PK34-470", rows)
         }
 
         override suspend fun alert(id: String): AlertDto {
             checkNetwork()
+            detailCalls++
             alertError?.let { throw it }
             return details[id] ?: (pending + recent).first { it.code == id }
         }
@@ -122,6 +171,16 @@ class RemoteAlertRepositoryTest {
             entries.update { it + actions.map { action -> action to false } }
         }
 
+        val conflicts = MutableStateFlow<List<com.hivend.agatha.domain.model.ActionConflict>>(emptyList())
+
+        override suspend fun saveConflict(conflict: com.hivend.agatha.domain.model.ActionConflict) =
+            conflicts.update { it + conflict }
+
+        override fun observeConflicts(): Flow<List<com.hivend.agatha.domain.model.ActionConflict>> = conflicts
+
+        override suspend fun acknowledgeConflicts(alertId: String) =
+            conflicts.update { list -> list.filterNot { it.alertId == alertId } }
+
         suspend fun drain(repo: RemoteAlertRepository) {
             entries.value.filterNot { it.second }.forEach { (action, _) ->
                 if (repo.sendQueued(action.id) is ApiResult.Success) {
@@ -150,7 +209,39 @@ class RemoteAlertRepositoryTest {
 
     private val outbox = FakeOutbox()
 
-    private fun repository(api: FakeApi) = RemoteAlertRepository(api, json, outbox)
+    /** La caché de Room en memoria, guardando el JSON como lo hace RoomOfflineCache. */
+    private class MemoryAlertCache(private val json: Json) : com.hivend.agatha.data.local.cache.AlertCache {
+        private val rows = mutableMapOf<String, Triple<String?, String?, Boolean>>()
+        val updatedAt = MutableStateFlow<Instant?>(null)
+
+        override suspend fun loadAlerts() = rows.values.map { (row, detail, inList) ->
+            com.hivend.agatha.data.local.cache.CachedAlert(row?.let(::decode), detail?.let(::decode), inList)
+        }
+
+        override suspend fun saveList(rows: List<AlertDto>, at: Instant) {
+            val ids = rows.map { it.code }.toSet()
+            this.rows.entries.removeAll { it.value.third && it.key !in ids }
+            this.rows.replaceAll { _, v -> v.copy(third = false) }
+            rows.forEach { this.rows[it.code] = Triple(encode(it), this.rows[it.code]?.second, true) }
+            updatedAt.value = at
+        }
+
+        override suspend fun saveRows(rows: List<AlertDto>) =
+            rows.forEach { this.rows[it.code] = Triple(encode(it), this.rows[it.code]?.second, this.rows[it.code]?.third == true) }
+
+        override suspend fun saveDetail(detail: AlertDto) {
+            rows[detail.code] = Triple(null, encode(detail), rows[detail.code]?.third == true)
+        }
+
+        override fun observeUpdatedAt(): Flow<Instant?> = updatedAt
+
+        private fun encode(dto: AlertDto) = json.encodeToString(AlertDto.serializer(), dto)
+        private fun decode(text: String) = json.decodeFromString(AlertDto.serializer(), text)
+    }
+
+    private val cache = MemoryAlertCache(json)
+
+    private fun repository(api: FakeApi) = RemoteAlertRepository(api, json, outbox, cache)
 
     @Test
     fun `the list merges unclassified and recent alerts without duplicates, newest first`() = runBlocking {
@@ -162,6 +253,20 @@ class RemoteAlertRepositoryTest {
         assertTrue(repo.refreshAlerts() is AlertResult.Success)
 
         assertEquals(listOf("ALR-000003", "ALR-000002", "ALR-000001"), repo.observeAlerts().first().map { it.id })
+    }
+
+    @Test
+    fun `the list asks for up to 50 pending alerts and exposes the server total`() = runBlocking {
+        val api = FakeApi()
+        api.pending += (1..8).map { dto(it) }
+        api.pendingTotal = 60
+        val repo = repository(api)
+
+        repo.refreshAlerts()
+
+        assertEquals(listOf<Int?>(50), api.pendingLimits)
+        assertEquals(8, repo.observeAlerts().first().size)
+        assertEquals(60, repo.observeUnclassifiedTotal().first())
     }
 
     @Test
@@ -183,7 +288,9 @@ class RemoteAlertRepositoryTest {
         val api = FakeApi()
         api.recent += dto(1)
         api.details["ALR-000001"] = dto(1).copy(
-            levels = listOf(com.hivend.agatha.data.remote.alerts.LevelDto(1, "NARANJA", "2026-10-20T10:01:00-05:00")),
+            levels = listOf(
+                com.hivend.agatha.data.remote.alerts.LevelDto(seq = 1, openedBy = "OPEN", level = "NARANJA", startedAt = "2026-10-20T10:01:00-05:00"),
+            ),
         )
         val repo = repository(api)
         repo.refreshAlerts()
@@ -192,6 +299,7 @@ class RemoteAlertRepositoryTest {
         repo.refreshAlerts()
 
         assertEquals(1, repo.observeAlert("ALR-000001").first()!!.levelTimeline.size)
+        assertEquals(1, repo.observeAlert("ALR-000001").first()!!.levelSegments.size)
     }
 
     @Test
@@ -400,6 +508,41 @@ class RemoteAlertRepositoryTest {
     }
 
     @Test
+    fun `a queued observation is sent with its record id so a retry does not duplicate it`() = runBlocking {
+        val api = FakeApi()
+        api.recent += dto(1, classification = "CONFIRMADA")
+        val repo = repository(api)
+        repo.refreshAlerts()
+
+        repo.registerInspection(report(null, "Cuadrilla en el sitio"))
+        val queued = outbox.all.single { it.type == SyncRecordType.OBSERVATION }
+        repo.sendQueued(queued.id)
+        repo.sendQueued(queued.id)
+
+        assertEquals(2, api.observationCalls.size)
+        api.observationCalls.forEach { sent ->
+            assertEquals(queued.id, sent.clientRecordId)
+            assertEquals(at.toString(), sent.recordedAt)
+            assertEquals("CEL-TEST01", sent.deviceIdentifier)
+            assertEquals("APP_MOVIL", sent.origin)
+        }
+    }
+
+    @Test
+    fun `an online observation carries a record id, the time and the phone`() = runBlocking {
+        val api = FakeApi()
+        api.recent += dto(1)
+        val repo = repository(api)
+
+        repo.addObservation("ALR-000001", "Texto", phone)
+
+        val sent = api.observationCalls.single()
+        assertEquals("CEL-TEST01", sent.deviceIdentifier)
+        assertTrue(runCatching { java.util.UUID.fromString(sent.clientRecordId) }.isSuccess)
+        assertTrue(runCatching { java.time.OffsetDateTime.parse(sent.recordedAt) }.isSuccess)
+    }
+
+    @Test
     fun `a tag sent before the classification arrives stays pending and goes out later`() = runBlocking {
         val api = FakeApi()
         api.recent += dto(1, classification = "CONFIRMADA")
@@ -469,5 +612,181 @@ class RemoteAlertRepositoryTest {
         val result = repo.addObservation("ALR-000001", "Texto", phone)
 
         assertEquals(AlertResult.Failure(AlertFailure.NoConnection), result)
+    }
+
+    @Test
+    fun `a queued classification that conflicts leaves the queue and is reported with what stands`() = runBlocking {
+        val api = FakeApi()
+        api.recent += dto(1)
+        val repo = repository(api)
+        repo.refreshAlerts()
+        api.offline = true
+        repo.classifyAlert("ALR-000001", AlertClassification.CONFIRMED, at, phone)
+        api.offline = false
+        api.classifyResponse = {
+            Response.error(
+                409,
+                body(
+                    """{"code":"CONFLICT","outcome":"SAVED_AS_CONFLICT_OBSERVATION",
+                        "existing":{"classification":"FALSA_ALERTA","classified_at":"2026-10-20T10:00:00-05:00","origin":"WEB"}}""",
+                ),
+            )
+        }
+
+        outbox.drain(repo)
+
+        assertFalse(repo.observeClassificationPendingSync("ALR-000001").first())
+        val conflict = repo.observeConflicts("ALR-000001").first().single()
+        assertEquals(SyncRecordType.CLASSIFICATION, conflict.type)
+        assertEquals(AlertClassification.CONFIRMED, conflict.localClassification)
+        assertEquals(AlertClassification.FALSE_ALARM, conflict.existing!!.classification)
+        assertEquals(Origin.Web, conflict.existing!!.origin)
+
+        repo.acknowledgeConflicts("ALR-000001")
+        assertTrue(repo.observeConflicts("ALR-000001").first().isEmpty())
+    }
+
+    @Test
+    fun `a queued tag that conflicts is reported with the tag that stands`() = runBlocking {
+        val api = FakeApi()
+        api.recent += dto(1, classification = "CONFIRMADA")
+        val repo = repository(api)
+        repo.refreshAlerts()
+        api.labelResponse = {
+            Response.error(
+                409,
+                body(
+                    """{"code":"CONFLICT","outcome":"SAVED_AS_CONFLICT_OBSERVATION",
+                        "existing":{"classification":"CONFIRMADA","label":"MAQUINARIA_AJENA","origin":"WEB"}}""",
+                ),
+            )
+        }
+
+        repo.registerInspection(report(AlertTag.GROUND_MOVEMENT, null))
+        outbox.drain(repo)
+
+        assertTrue(repo.observePendingInspectionIds().first().isEmpty())
+        val conflict = repo.observeConflicts("ALR-000001").first().single()
+        assertEquals(AlertTag.GROUND_MOVEMENT, conflict.localTag)
+        assertEquals(AlertTag.THIRD_PARTY_MACHINERY, conflict.existing!!.tag!!.tag)
+    }
+
+    @Test
+    fun `a tag rejected because the alert is not classified yet is not a conflict`() = runBlocking {
+        val api = FakeApi()
+        api.recent += dto(1, classification = "CONFIRMADA")
+        val repo = repository(api)
+        repo.refreshAlerts()
+        api.labelResponse = { Response.error(409, body("""{"code":"CONFLICT","message":"La alerta aún no está clasificada"}""")) }
+
+        repo.registerInspection(report(AlertTag.GROUND_MOVEMENT, null))
+        outbox.drain(repo)
+
+        assertEquals(setOf("report-1"), repo.observePendingInspectionIds().first())
+        assertTrue(repo.observeConflicts("ALR-000001").first().isEmpty())
+    }
+
+    @Test
+    fun `a device history comes in one call and each alert detail is completed only once`() = runBlocking {
+        val api = FakeApi()
+        api.recent += listOf(dto(1), dto(2, inProgress = false))
+        api.recent[0] = api.recent[0].copy(
+            levels = listOf(
+                com.hivend.agatha.data.remote.alerts.LevelDto(seq = 1, openedBy = "OPEN", level = "AMARILLO", startedAt = "2026-10-20T10:01:00-05:00", endedAt = "2026-10-20T11:00:00-05:00"),
+                com.hivend.agatha.data.remote.alerts.LevelDto(seq = 2, openedBy = "UP", level = "NARANJA", startedAt = "2026-10-20T11:00:00-05:00"),
+            ),
+        )
+        val repo = repository(api)
+
+        assertTrue(repo.refreshDevice(11556) is AlertResult.Success)
+        assertEquals(listOf(11556 to "2026-01-01"), api.deviceCalls)
+        assertEquals(0, api.pagedCalls)
+        assertEquals(2, api.detailCalls)
+
+        assertTrue(repo.refreshDevice(11556) is AlertResult.Success)
+        assertEquals(2, api.detailCalls)
+        val ongoing = repo.observeAlert("ALR-000001").first()!!
+        assertTrue(ongoing.isOngoing)
+        assertEquals(com.hivend.agatha.domain.model.AlertLevel.ORANGE, ongoing.level)
+        assertEquals(2, ongoing.levelSegments.size)
+    }
+
+    @Test
+    fun `without the device endpoint the history falls back to paging the alerts`() = runBlocking {
+        val api = FakeApi()
+        api.recent += dto(1)
+        api.deviceEndpointMissing = true
+        val repo = repository(api)
+
+        assertTrue(repo.refreshDevice(11556) is AlertResult.Success)
+
+        assertEquals(1, api.pagedCalls)
+        assertEquals(listOf("ALR-000001"), repo.observeAlerts().first().map { it.id })
+    }
+
+    @Test
+    fun `the list adds every active alert even beyond the first page`() = runBlocking {
+        val api = FakeApi()
+        api.recent += dto(1)
+        api.active += dto(40, classification = "CONFIRMADA")
+        val repo = repository(api)
+
+        repo.refreshAlerts()
+
+        assertEquals(setOf("ALR-000001", "ALR-000040"), repo.observeAlerts().first().map { it.id }.toSet())
+    }
+
+    @Test
+    fun `a failing active endpoint does not break the list`() = runBlocking {
+        val api = FakeApi()
+        api.recent += dto(1)
+        api.activeFails = true
+        val repo = repository(api)
+
+        assertTrue(repo.refreshAlerts() is AlertResult.Success)
+        assertEquals(listOf("ALR-000001"), repo.observeAlerts().first().map { it.id })
+    }
+
+    @Test
+    fun `reopening the app offline shows the last alerts with their detail and the download time`() = runBlocking {
+        val api = FakeApi()
+        api.recent += listOf(dto(1), dto(2))
+        api.details["ALR-000001"] = dto(1).copy(
+            levels = listOf(
+                com.hivend.agatha.data.remote.alerts.LevelDto(
+                    seq = 1, openedBy = "OPEN", level = "NARANJA", startedAt = "2026-10-20T10:01:00-05:00",
+                    messages = listOf(com.hivend.agatha.data.remote.alerts.LevelMessageDto(id = 7, kind = "NOTIFICACION", title = "Alerta nueva", body = "Ruido")),
+                ),
+            ),
+            observations = listOf(ObservationDto(id = 9, text = "Revisado", recordedAt = "2026-10-20T13:05:00-05:00")),
+        )
+        val online = repository(api)
+        online.refreshAlerts()
+        online.loadAlert("ALR-000001")
+
+        // Otra sesión: la app se abre sin red.
+        val offlineApi = FakeApi().apply { offline = true }
+        val reopened = repository(offlineApi)
+        assertEquals(AlertResult.Failure(AlertFailure.NoConnection), reopened.refreshAlerts())
+
+        val shown = reopened.observeAlerts().first()
+        assertEquals(listOf("ALR-000002", "ALR-000001"), shown.map { it.id })
+        val detail = shown.single { it.id == "ALR-000001" }
+        assertEquals("Alerta nueva", detail.levelSegments.single().messages.single().title)
+        assertEquals("Revisado", detail.observations.single().text)
+        assertTrue(reopened.observeLastUpdate().first() != null)
+    }
+
+    @Test
+    fun `a new list replaces the cached one`() = runBlocking {
+        val api = FakeApi()
+        api.recent += listOf(dto(1), dto(2))
+        repository(api).refreshAlerts()
+        api.recent.removeAt(0)
+        repository(api).refreshAlerts()
+
+        val reopened = repository(FakeApi().apply { offline = true })
+
+        assertEquals(listOf("ALR-000002"), reopened.observeAlerts().first().map { it.id })
     }
 }

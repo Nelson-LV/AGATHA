@@ -1,3 +1,4 @@
+import com.google.firebase.appdistribution.gradle.firebaseAppDistribution
 import java.util.Properties
 
 plugins {
@@ -11,6 +12,8 @@ plugins {
     // Reads app/google-services.json (not committed), which must list both
     // com.hivend.agatha and com.hivend.agatha.debug.
     alias(libs.plugins.google.services)
+    // Sube el APK de release a los testers: ./gradlew assembleRelease appDistributionUploadRelease
+    alias(libs.plugins.firebase.appdistribution)
 }
 
 // Local, machine-specific secrets (never committed — see .gitignore). Falls back to an
@@ -28,6 +31,64 @@ val mapsApiKey: String = localProperties.getProperty("MAPS_API_KEY", "")
 val agathaApiBaseUrl: String =
     localProperties.getProperty("AGATHA_API_BASE_URL", "https://129.213.118.230/")
 
+// Firma de release: el keystore vive FUERA del repositorio. Se lee de local.properties en
+// cada máquina o de variables de entorno en el CI. Sin estos valores el release queda sin
+// firmar (el debug sigue igual). Todas las versiones distribuidas deben usar el mismo
+// keystore: con otra firma el celular rechaza la actualización y obliga a desinstalar,
+// lo que borraría los registros offline aún no sincronizados.
+fun releaseSecret(name: String): String? =
+    localProperties.getProperty(name)?.trim()?.takeIf { it.isNotEmpty() }
+        ?: System.getenv(name)?.trim()?.takeIf { it.isNotEmpty() }
+val releaseStoreFile: String? = releaseSecret("RELEASE_STORE_FILE")
+
+// Key de la app para el backend (encabezado X-API-Key, docs/MOBILE_AUTH_GUIDE.md). Es
+// fija por build y NUNCA va en el repositorio: AGATHA_API_KEY en local.properties o en una
+// variable de entorno (el CI la toma de los secrets AGATHA_API_KEY_QA / AGATHA_API_KEY_PROD).
+// Sin ella la app compila y sale sin el encabezado: el backend lo acepta mientras la key no sea
+// obligatoria; después responderá 401 y la app pedirá actualizarla.
+val agathaApiKey: String = releaseSecret("AGATHA_API_KEY") ?: ""
+if (agathaApiKey.isNotEmpty() && !Regex("[A-Za-z0-9_-]{43}").matches(agathaApiKey)) {
+    throw GradleException(
+        "AGATHA_API_KEY no tiene el formato de la key del backend (43 caracteres: letras, " +
+            "números, - y _, sin comillas ni prefijo). Revisa local.properties o la variable de entorno.",
+    )
+}
+val releaseSigningSecrets =
+    listOf("RELEASE_STORE_FILE", "RELEASE_STORE_PASSWORD", "RELEASE_KEY_ALIAS", "RELEASE_KEY_PASSWORD")
+
+// Un APK/AAB de release o QA sin la llave de release no sirve: Google Play lo rechaza y en el
+// celular no actualiza la versión instalada. Si se pide uno sin la firma configurada, el build
+// falla de entrada en vez de entregar un artefacto sin firmar. lint/test de release no lo piden.
+val signedVariantTask = Regex("""(^|:)(assemble|bundle|appDistributionUpload)(Release|Qa)$""")
+val missingSigningSecrets = releaseSigningSecrets.filter { releaseSecret(it) == null }
+if (missingSigningSecrets.isNotEmpty() && gradle.startParameter.taskNames.any { signedVariantTask.containsMatchIn(it) }) {
+    throw GradleException(
+        "Falta la firma de release (${missingSigningSecrets.joinToString()}). Configúrala en " +
+            "local.properties o en variables de entorno: ver docs/PUBLICACION_GOOGLE_PLAY.md.",
+    )
+}
+if (agathaApiKey.isEmpty() && gradle.startParameter.taskNames.any { signedVariantTask.containsMatchIn(it) }) {
+    logger.warn(
+        "AGATHA_API_KEY no está configurada: esta build saldrá sin la key del backend y recibirá " +
+            "401 cuando la key sea obligatoria. Ver docs/MOBILE_AUTH_GUIDE.md.",
+    )
+}
+
+// versionCode = número de commits de la rama: crece solo en cada versión y permite que el
+// celular acepte la nueva como actualización. En el CI el checkout debe traer el historial
+// completo (fetch-depth: 0); si git no está disponible se usa 1.
+val gitCommitCount: Int = runCatching {
+    providers.exec { commandLine("git", "rev-list", "--count", "HEAD") }
+        .standardOutput.asText.get().trim().toInt()
+}.getOrDefault(1)
+
+// Notas de la versión QA (rama develop, grupo equipo-desarrollo): los títulos de los últimos
+// commits. El equipo no necesita más; las notas para técnicos se escriben a mano.
+val qaReleaseNotes: String = runCatching {
+    providers.exec { commandLine("git", "log", "-10", "--no-merges", "--format=- %s") }
+        .standardOutput.asText.get().trim()
+}.getOrDefault("").ifEmpty { "Versión QA de develop." }
+
 android {
     namespace = "com.hivend.agatha"
     compileSdk = 36
@@ -39,12 +100,24 @@ android {
         // without a runtime storage permission.
         minSdk = 33
         targetSdk = 36
-        versionCode = 1
+        versionCode = gitCommitCount
         versionName = "0.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resValue("string", "google_maps_key", mapsApiKey)
         buildConfigField("String", "AGATHA_API_BASE_URL", "\"$agathaApiBaseUrl\"")
+        buildConfigField("String", "AGATHA_API_KEY", "\"$agathaApiKey\"")
+    }
+
+    signingConfigs {
+        if (releaseStoreFile != null) {
+            create("release") {
+                storeFile = file(releaseStoreFile)
+                storePassword = releaseSecret("RELEASE_STORE_PASSWORD")
+                keyAlias = releaseSecret("RELEASE_KEY_ALIAS")
+                keyPassword = releaseSecret("RELEASE_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
@@ -55,6 +128,29 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            signingConfigs.findByName("release")?.let { signingConfig = it }
+            // Firebase App Distribution. Las notas que ven los testers salen de
+            // distribution/release-notes.txt: actualízalo antes de cada subida.
+            firebaseAppDistribution {
+                artifactType = "APK"
+                groups = "tecnicos-piloto"
+                releaseNotesFile = rootProject.file("distribution/release-notes.txt").path
+            }
+        }
+        // Igual al release (R8 y firma oficial) pero como otra app: "AGATHA QA", que convive
+        // en el celular con la de los técnicos. Sale de develop para el equipo del proyecto:
+        // ./gradlew assembleQa appDistributionUploadQa
+        create("qa") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".qa"
+            versionNameSuffix = "-qa"
+            matchingFallbacks += "release"
+            signingConfigs.findByName("release")?.let { signingConfig = it }
+            firebaseAppDistribution {
+                artifactType = "APK"
+                groups = "equipo-desarrollo"
+                releaseNotes = qaReleaseNotes
+            }
         }
         debug {
             isMinifyEnabled = false
@@ -169,6 +265,7 @@ dependencies {
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.compose.ui.test.junit4)
     androidTestImplementation(libs.kotlinx.coroutines.test)
+    androidTestImplementation(libs.room.testing)
 
     //Map osmdroid
     implementation(libs.osmdroid.android)

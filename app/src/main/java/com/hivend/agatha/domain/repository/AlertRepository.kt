@@ -1,5 +1,6 @@
 package com.hivend.agatha.domain.repository
 
+import com.hivend.agatha.domain.model.ActionConflict
 import com.hivend.agatha.domain.model.Alert
 import com.hivend.agatha.domain.model.AlertClassification
 import com.hivend.agatha.domain.model.AlertResult
@@ -21,6 +22,18 @@ import kotlinx.coroutines.flow.Flow
 interface AlertRepository {
     fun observeAlerts(): Flow<List<Alert>>
     fun observeAlert(alertId: String): Flow<Alert?>
+
+    /**
+     * Total de alertas Sin clasificar según el servidor en la última descarga de la lista; puede
+     * ser mayor que las que trae la lista. null mientras no se haya descargado.
+     */
+    fun observeUnclassifiedTotal(): Flow<Int?>
+
+    /**
+     * Hora de la última lista descargada bien, también de una sesión anterior (caché sin
+     * conexión). Es la fecha de "Sin conexión · datos al …"; null si nunca se descargó.
+     */
+    fun observeLastUpdate(): Flow<Instant?>
 
     /** Descarga la lista de alertas del celular (Sin clasificar y activas) y reenvía lo pendiente. */
     suspend fun refreshAlerts(): AlertResult<Unit>
@@ -65,4 +78,10 @@ interface AlertRepository {
 
     /** Ids de reportes cuya etiqueta u observación aún no llegó a la API. */
     fun observePendingInspectionIds(): Flow<Set<String>>
+
+    /** Conflictos de la cola (RN-18) de esta alerta que el técnico aún no vio. */
+    fun observeConflicts(alertId: String): Flow<List<ActionConflict>>
+
+    /** Marca como vistos los conflictos de la alerta ("Entendido"). */
+    suspend fun acknowledgeConflicts(alertId: String)
 }

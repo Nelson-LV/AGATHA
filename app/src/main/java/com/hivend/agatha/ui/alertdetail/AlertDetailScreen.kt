@@ -19,6 +19,10 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.hivend.agatha.domain.model.focusTarget
+import com.hivend.agatha.domain.model.filteredByLevel
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -72,6 +76,7 @@ import com.hivend.agatha.ui.components.BackTopBar
 import com.hivend.agatha.ui.components.ConnectivityBar
 import com.hivend.agatha.ui.components.LocalOnline
 import com.hivend.agatha.ui.components.ClassificationChip
+import com.hivend.agatha.ui.components.ConflictNotice
 import com.hivend.agatha.ui.components.ManagementStatusChip
 import com.hivend.agatha.ui.components.LevelChip
 import com.hivend.agatha.ui.components.levelColor
@@ -79,6 +84,7 @@ import com.hivend.agatha.ui.components.shortLabelRes
 import com.hivend.agatha.ui.components.formatDateTime
 import com.hivend.agatha.ui.components.label
 import com.hivend.agatha.domain.model.AlertLevel
+import com.hivend.agatha.domain.model.ManagementAction
 import com.hivend.agatha.ui.components.StatusChip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.pluralStringResource
@@ -123,6 +129,22 @@ fun AlertDetailScreen(
     }
     /** Clasificación elegida que espera confirmación: no se puede cambiar después (RN-06). */
     var pendingChoice by remember { mutableStateOf<AlertClassification?>(null) }
+    /** Filtro por color de los tramos (guía §6.1); null = Todos. */
+    var segmentFilter by rememberSaveable { mutableStateOf<AlertLevel?>(null) }
+    val listState = rememberLazyListState()
+    /** Abierto desde un push: ir una vez al mensaje del push o al tramo vigente (guía §8.3). */
+    var focusPending by rememberSaveable { mutableStateOf(viewModel.focus != null) }
+    val focusTarget = viewModel.focus?.takeIf { focusPending }?.let { focus ->
+        alert?.levelSegments?.focusTarget(focus)
+    }
+    LaunchedEffect(focusTarget) {
+        if (focusTarget != null) {
+            segmentFilter = null
+            // El tramo es un ítem de la lista: primero se lleva a la vista y luego el mensaje dentro.
+            val offset = if (uiState.conflicts.isEmpty()) 0 else 1
+            listState.scrollToItem(FIRST_SEGMENT_ITEM + offset + focusTarget.segmentIndex)
+        }
+    }
 
     pendingChoice?.let { choice ->
         ClassifyDialog(
@@ -141,15 +163,16 @@ fun AlertDetailScreen(
         val online = LocalOnline.current
         // Una alerta que no existe es una respuesta del servidor, no un problema de conexión.
         val unreachable = uiState.loadFailure != null && uiState.loadFailure != AlertFailure.NotFound
+        val cachedAt = uiState.cachedAt
         ConnectivityBar(
             connected = online && !unreachable,
-            message = stringResource(
-                when {
-                    !online || unreachable -> R.string.connectivity_offline_local_data
-                    uiState.loading -> R.string.connectivity_syncing
-                    else -> R.string.connectivity_connected_live
-                },
-            ),
+            message = when {
+                (!online || unreachable) && cachedAt != null ->
+                    stringResource(R.string.connectivity_offline_data_at, formatDateTime(cachedAt))
+                !online || unreachable -> stringResource(R.string.connectivity_offline_local_data)
+                uiState.loading -> stringResource(R.string.connectivity_syncing)
+                else -> stringResource(R.string.connectivity_connected_live)
+            },
         )
         if (uiState.loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = AgathaTheme.colors.brand)
 
@@ -173,14 +196,48 @@ fun AlertDetailScreen(
         }
 
         LazyColumn(
+            state = listState,
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item {
+            uiState.conflicts.firstOrNull()?.let { conflict ->
+                item(key = "conflict") { ConflictNotice(conflict, onUnderstood = viewModel::acknowledgeConflicts) }
+            }
+            item(key = "alert") {
                 AlertCard(
                     alert = alert,
                     onClassify = { pendingChoice = it },
                     onNewReport = { onRegisterInspection(alert.id) },
+                )
+            }
+            // Tramos de color con sus mensajes (guía §5.4, §6): un bloque por tramo, en orden de seq.
+            item(key = "segments-header") {
+                Column(modifier = Modifier.fillMaxWidth().agathaCard().padding(14.dp)) {
+                    LevelSegmentsHeader(
+                        selected = segmentFilter,
+                        onSelect = { segmentFilter = it },
+                        empty = alert.levelSegments.isEmpty(),
+                    )
+                }
+            }
+            val shownSegments = alert.levelSegments.filteredByLevel(segmentFilter)
+            if (shownSegments.isEmpty() && alert.levelSegments.isNotEmpty()) {
+                item(key = "segments-filter-empty") {
+                    Text(
+                        stringResource(R.string.alert_detail_messages_filter_empty),
+                        color = AgathaTheme.colors.textSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+            }
+            itemsIndexed(shownSegments, key = { index, segment -> "segment-$index-${segment.seq}" }) { index, segment ->
+                val target = focusTarget?.takeIf { it.segmentIndex == index && segmentFilter == null }
+                LevelSegmentBlock(
+                    segment = segment,
+                    focusMessageId = target?.messageId,
+                    focusSegment = target != null && target.messageId == null,
+                    onFocused = { focusPending = false },
                 )
             }
             item {
@@ -236,7 +293,7 @@ private fun AlertCard(alert: Alert, onClassify: (AlertClassification) -> Unit, o
         }
         DataGrid(
             listOf(
-                stringResource(R.string.alert_detail_device) to alert.sensorId,
+                stringResource(R.string.alert_detail_device) to alert.displayName,
                 stringResource(R.string.alert_detail_pk) to alert.pk,
                 stringResource(R.string.alert_detail_event) to stringResource(alert.event.labelRes()),
                 stringResource(R.string.alert_detail_start) to formatDateTime(alert.startedAt),
@@ -246,42 +303,71 @@ private fun AlertCard(alert: Alert, onClassify: (AlertClassification) -> Unit, o
                         ?: stringResource(R.string.common_empty_value)
                     ),
                 stringResource(R.string.alert_detail_max_level) to stringResource(alert.maxLevel.shortLabelRes()),
-            ),
+            ) + serverFacts(alert),
             ongoing = alert.isOngoing,
         )
 
         LevelTimeline(alert)
 
-        if (alert.classification == null) {
+        // Los botones son los que habilita el backend (available_actions, guía §4), no una regla propia.
+        val actions = alert.availableActions
+        val canConfirm = ManagementAction.CONFIRM in actions
+        val canFalseAlarm = ManagementAction.FALSE_ALERT in actions
+        if (canConfirm || canFalseAlarm) {
             Text(
                 stringResource(R.string.inspection_classification_info),
                 color = AgathaTheme.colors.textSecondary,
                 style = MaterialTheme.typography.bodySmall,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                ClassificationButton(
-                    text = stringResource(R.string.inspection_false_alarm),
-                    color = AgathaTheme.colors.classificationFalseAlarm,
-                    onClick = { onClassify(AlertClassification.FALSE_ALARM) },
-                    modifier = Modifier.weight(1f),
-                )
-                ClassificationButton(
-                    text = stringResource(R.string.inspection_confirm_alert),
-                    color = AgathaTheme.colors.critical,
-                    onClick = { onClassify(AlertClassification.CONFIRMED) },
-                    modifier = Modifier.weight(1f),
-                )
+                if (canFalseAlarm) {
+                    ClassificationButton(
+                        text = stringResource(R.string.inspection_false_alarm),
+                        color = AgathaTheme.colors.classificationFalseAlarm,
+                        onClick = { onClassify(AlertClassification.FALSE_ALARM) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (canConfirm) {
+                    ClassificationButton(
+                        text = stringResource(R.string.inspection_confirm_alert),
+                        color = AgathaTheme.colors.critical,
+                        onClick = { onClassify(AlertClassification.CONFIRMED) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
-        } else {
+        } else if (alert.classification != null) {
+            // Con ADD_LABEL el reporte agrega la etiqueta; sin ella (solo VIEW) la gestión es de solo
+            // lectura y el reporte lleva solo lo propio de la app: mantenimiento, fotos y observación.
+            val addLabel = ManagementAction.ADD_LABEL in actions
             Button(
                 onClick = onNewReport,
                 colors = ButtonDefaults.buttonColors(containerColor = AgathaTheme.colors.brand),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                Text(stringResource(R.string.alert_detail_new_inspection_report), modifier = Modifier.padding(start = 4.dp))
+                Text(
+                    stringResource(if (addLabel) R.string.alert_detail_add_label else R.string.alert_detail_new_inspection_report),
+                    modifier = Modifier.padding(start = 4.dp),
+                )
             }
         }
+    }
+}
+
+/** Datos que calcula el backend (guía §5.4); solo se muestran los que llegaron. */
+@Composable
+private fun serverFacts(alert: Alert): List<Pair<String, String>> = buildList {
+    val server = alert.server
+    server.durationHours?.let {
+        add(stringResource(R.string.alert_detail_duration) to pluralStringResource(R.plurals.alert_detail_duration_hours, it, it))
+    }
+    server.maxIndicatorValue?.let {
+        add(stringResource(R.string.alert_detail_max_indicator) to stringResource(R.string.alert_detail_indicator_value, it))
+    }
+    server.reactivationCount?.takeIf { it > 0 }?.let {
+        add(stringResource(R.string.alert_detail_reactivations) to it.toString())
     }
 }
 
@@ -619,3 +705,6 @@ private fun RecentHistoryCard(events: List<HistoryEvent>) {
         }
     }
 }
+
+/** Ítems de la lista antes del primer tramo: la tarjeta de la alerta y el encabezado de mensajes. */
+private const val FIRST_SEGMENT_ITEM = 2

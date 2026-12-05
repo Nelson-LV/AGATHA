@@ -4,7 +4,12 @@ import com.hivend.agatha.domain.model.Alert
 import com.hivend.agatha.domain.model.AlertClassification
 import com.hivend.agatha.domain.model.AlertEvent
 import com.hivend.agatha.domain.model.AlertLevel
+import com.hivend.agatha.domain.model.AlertState
 import com.hivend.agatha.domain.model.AlertTag
+import com.hivend.agatha.domain.model.ManagementAction
+import com.hivend.agatha.domain.model.MessageKind
+import com.hivend.agatha.domain.model.SegmentOpening
+import com.hivend.agatha.domain.model.filteredByLevel
 import com.hivend.agatha.domain.model.ManagementStatus
 import com.hivend.agatha.domain.model.ObservationKind
 import com.hivend.agatha.domain.model.Origin
@@ -20,6 +25,7 @@ class AlertMappersTest {
     private val json = Json {
         ignoreUnknownKeys = true
         explicitNulls = false
+        coerceInputValues = true
     }
 
     private fun orFail(alert: Alert?): Alert = alert ?: throw AssertionError("The alert was skipped")
@@ -59,6 +65,30 @@ class AlertMappersTest {
         assertEquals(1, alert.levelTimeline.size)
         assertEquals(AlertLevel.YELLOW, alert.levelTimeline.single().level)
         assertEquals(0.1656, alert.levelTimeline.single().indicatorValue!!, 1e-9)
+    }
+
+    @Test
+    fun `reads the state, actions and figures the backend computes`() {
+        val alert = orFail(alert(finishedDetail.replace("\"reactivation_count\":0", "\"reactivation_count\":2,\"max_indicator_value\":0.31")))
+        val server = alert.server
+
+        assertEquals(AlertState.FINISHED, server.state)
+        assertEquals(ManagementStatus.UNCLASSIFIED, server.managementStatus)
+        assertEquals(setOf(ManagementAction.CONFIRM, ManagementAction.FALSE_ALERT, ManagementAction.VIEW), server.availableActions)
+        assertEquals(false, server.blinking)
+        assertEquals(7, server.durationHours)
+        assertEquals(2, server.reactivationCount)
+        assertEquals(0.1656, server.openingIndicatorValue!!, 1e-9)
+        assertEquals(0.31, server.maxIndicatorValue!!, 1e-9)
+        assertEquals(false, alert.isOngoing)
+        assertEquals(false, alert.isBlinking)
+    }
+
+    @Test
+    fun `unknown actions are ignored and the known ones kept`() {
+        val alert = orFail(alert(finishedDetail.replace("\"available_actions\":[\"CONFIRM\",\"FALSE_ALERT\",\"VIEW\"]", "\"available_actions\":[\"VIEW\",\"REOPEN\"]")))
+
+        assertEquals(setOf(ManagementAction.VIEW), alert.availableActions)
     }
 
     @Test
@@ -119,9 +149,41 @@ class AlertMappersTest {
     }
 
     @Test
-    fun `an alert with an unknown event or level is skipped instead of shown wrong`() {
-        assertNull(alert("""{"id":5,"code":"ALR-5","device":{"id":1},"event":"OTRO_EVENTO","started_at":"2026-10-01T10:00:00-05:00","max_level":"ROJO"}"""))
-        assertNull(alert("""{"id":6,"code":"ALR-6","device":{"id":1},"event":"FUGA","started_at":"2026-10-01T10:00:00-05:00","max_level":"MORADO"}"""))
+    fun `unknown events and levels are tolerated instead of dropping the alert`() {
+        val unknownEvent = orFail(alert("""{"id":5,"code":"ALR-5","device":{"id":1},"event":"OTRO_EVENTO","started_at":"2026-10-01T10:00:00-05:00","max_level":"ROJO"}"""))
+        assertEquals(AlertEvent.UNKNOWN, unknownEvent.event)
+        assertEquals(AlertLevel.RED, unknownEvent.level)
+
+        // max_level desconocido: cae al nivel actual.
+        val unknownMax = orFail(alert("""{"id":6,"code":"ALR-6","device":{"id":1},"event":"FUGA","started_at":"2026-10-01T10:00:00-05:00","in_progress":true,"current_level":"NARANJA","max_level":"MORADO"}"""))
+        assertEquals(AlertLevel.ORANGE, unknownMax.maxLevel)
+        assertEquals(AlertLevel.ORANGE, unknownMax.level)
+
+        // Ningún nivel conocido: el primero de alerta, sin romper.
+        val noLevel = orFail(alert("""{"id":7,"code":"ALR-7","device":{"id":1},"event":null,"started_at":"2026-10-01T10:00:00-05:00","max_level":"MORADO"}"""))
+        assertEquals(AlertLevel.YELLOW, noLevel.maxLevel)
+        assertEquals(AlertEvent.UNKNOWN, noLevel.event)
+    }
+
+    @Test
+    fun `an alert without any start date is skipped`() {
+        assertNull(alert("""{"id":8,"code":"ALR-8","device":{"id":1},"event":"FUGA","started_at":"ayer","max_level":"ROJO"}"""))
+    }
+
+    @Test
+    fun `the device name is kept as the backend sends it while the id still matches the map`() {
+        val alert = orFail(alert("""{"id":9,"code":"ALR-9","device":{"id":11556,"pk":"Sensor PK34-470"},"event":"FUGA","started_at":"2026-10-01T10:00:00-05:00","max_level":"ROJO"}"""))
+
+        assertEquals("Sensor PK34-470", alert.displayName)
+        assertEquals("PK34-470", alert.pk)
+        assertEquals("MP-11556", alert.sensorId)
+    }
+
+    @Test
+    fun `a null device name falls back to the measuring point`() {
+        val alert = orFail(alert("""{"id":9,"code":"ALR-9","device":{"id":11556,"pk":null},"event":"FUGA","started_at":"2026-10-01T10:00:00-05:00","max_level":"ROJO"}"""))
+
+        assertEquals("MP-11556", alert.displayName)
     }
 
     @Test
@@ -132,5 +194,68 @@ class AlertMappersTest {
         assertEquals(AlertTag.OTHER_CONFIRMED, tagFromApi(AlertClassification.CONFIRMED, "OTRO"))
         assertEquals(AlertTag.OTHER_FALSE_ALARM, tagFromApi(AlertClassification.FALSE_ALARM, "OTRO"))
         assertNull(tagFromApi(AlertClassification.CONFIRMED, "CLIMA_EXTREMO"))
+    }
+
+    /** Amarillo → Naranja → Amarillo: el mismo color se repite en tramos separados (guía §5.4). */
+    private val segmentsDetail = """
+        {"id":142,"code":"ALR-000142","device":{"id":11556,"pk":"Sensor PK34-470"},"event":"FUGA","state":"ACTIVA",
+         "started_at":"2026-11-20T08:00:00-05:00","in_progress":true,"current_level":"AMARILLO","max_level":"NARANJA",
+         "levels":[
+          {"seq":3,"opened_by":"DOWN","level":"AMARILLO","started_at":"2026-11-20T18:00:00-05:00","ended_at":null,
+           "messages":[{"id":9020,"at":"2026-11-20T18:00:00-05:00","kind":"ACTUALIZACION","code":"DOWNGRADE","level":"AMARILLO",
+             "title":"La alerta bajó a nivel Amarillo","body":"Línea 1\nLínea 2"}]},
+          {"seq":1,"opened_by":"OPEN","level":"AMARILLO","started_at":"2026-11-20T08:00:00-05:00","ended_at":"2026-11-20T14:00:00-05:00",
+           "messages":[
+             {"id":9007,"at":"2026-11-20T12:00:00-05:00","kind":"ACTUALIZACION","code":"COUNTDOWN","level":"AMARILLO","indicator_value":0.21,"title":"Puede subir","body":"b"},
+             {"id":9001,"at":"2026-11-20T08:00:00-05:00","kind":"NOTIFICACION","code":"OPEN","level":"AMARILLO","indicator_value":0.18,"title":"Alerta nueva","body":"a"}]},
+          {"seq":2,"opened_by":"TELEPORT","level":"NARANJA","started_at":"2026-11-20T14:00:00-05:00","ended_at":"2026-11-20T18:00:00-05:00",
+           "messages":[{"id":9010,"at":"2026-11-20T14:00:00-05:00","kind":"NUEVO_TIPO","code":"CODIGO_FUTURO","level":"NARANJA","title":"Subió","body":null},
+             {"id":9011,"at":"2026-11-20T15:00:00-05:00","kind":"GESTION","code":"CLASSIFIED","level":"NARANJA","indicator_value":null,"title":"Alerta clasificada","body":""}]}
+         ]}
+    """.trimIndent()
+
+    @Test
+    fun `maps the level segments in seq order with their messages by time`() {
+        val segments = orFail(alert(segmentsDetail)).levelSegments
+
+        assertEquals(listOf(1, 2, 3), segments.map { it.seq })
+        assertEquals(listOf(AlertLevel.YELLOW, AlertLevel.ORANGE, AlertLevel.YELLOW), segments.map { it.level })
+        assertEquals(listOf(SegmentOpening.OPEN, SegmentOpening.UNKNOWN, SegmentOpening.DOWN), segments.map { it.openedBy })
+        assertEquals(listOf(9001L, 9007L), segments[0].messages.map { it.id })
+        assertEquals(MessageKind.NOTIFICATION, segments[0].messages[0].kind)
+        assertEquals(0.18, segments[0].messages[0].indicatorValue!!, 1e-9)
+        assertEquals(true, segments[2].isCurrent)
+        assertEquals(false, segments[0].isCurrent)
+        // El cuerpo llega sin modificar, con sus saltos de línea.
+        assertEquals("Línea 1\nLínea 2", segments[2].messages.single().body)
+    }
+
+    @Test
+    fun `unknown message kinds and codes are kept with the default style`() {
+        val orange = orFail(alert(segmentsDetail)).levelSegments[1]
+
+        assertEquals(MessageKind.UNKNOWN, orange.messages[0].kind)
+        assertEquals("CODIGO_FUTURO", orange.messages[0].code)
+        assertEquals("", orange.messages[0].body)
+        assertEquals(MessageKind.MANAGEMENT, orange.messages[1].kind)
+        assertNull(orange.messages[1].indicatorValue)
+    }
+
+    @Test
+    fun `the color filter keeps every segment of that color without grouping them`() {
+        val segments = orFail(alert(segmentsDetail)).levelSegments
+
+        assertEquals(listOf(1, 3), segments.filteredByLevel(AlertLevel.YELLOW).map { it.seq })
+        assertEquals(listOf(2), segments.filteredByLevel(AlertLevel.ORANGE).map { it.seq })
+        assertTrue(segments.filteredByLevel(AlertLevel.RED).isEmpty())
+        assertEquals(listOf(1, 2, 3), segments.filteredByLevel(null).map { it.seq })
+    }
+
+    @Test
+    fun `a segment with an unknown level is kept without a level and without crashing`() {
+        val alert = orFail(alert(segmentsDetail.replace("\"level\":\"NARANJA\",\"started_at\"", "\"level\":\"MORADO\",\"started_at\"")))
+
+        assertNull(alert.levelSegments[1].level)
+        assertEquals(3, alert.levelSegments.size)
     }
 }

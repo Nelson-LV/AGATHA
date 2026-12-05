@@ -25,6 +25,10 @@ data class AlertInboxUiState(
     val lastSyncedAt: Instant? = null,
     /** Falla de la última actualización; las alertas ya descargadas se siguen mostrando. */
     val failure: AlertFailure? = null,
+    /** Pendientes de clasificar según el servidor (puede superar las que trae la lista). */
+    val unclassifiedTotal: Int? = null,
+    /** Hora de los datos guardados en el celular (también de una sesión anterior), para "datos al …". */
+    val cachedAt: Instant? = null,
 )
 
 /**
@@ -45,8 +49,13 @@ class AlertInboxViewModel @Inject constructor(
 
     private val sync = MutableStateFlow(Sync())
 
-    val uiState: StateFlow<AlertInboxUiState> = combine(alertRepository.observeAlerts(), sync) { alerts, sync ->
-        AlertInboxUiState(alerts.forAlertList(), sync.refreshing, sync.lastSyncedAt, sync.failure)
+    val uiState: StateFlow<AlertInboxUiState> = combine(
+        alertRepository.observeAlerts(),
+        alertRepository.observeUnclassifiedTotal(),
+        alertRepository.observeLastUpdate(),
+        sync,
+    ) { alerts, unclassifiedTotal, cachedAt, sync ->
+        AlertInboxUiState(alerts.forAlertList(), sync.refreshing, sync.lastSyncedAt, sync.failure, unclassifiedTotal, cachedAt)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AlertInboxUiState())
 
     fun refresh() {

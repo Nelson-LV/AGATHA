@@ -434,6 +434,16 @@ DTOs, mappers) con su `@Provides` en ese módulo. Los repositorios envuelven cad
 backend, o `InvalidResponse`. `isRetryable` (sin conexión, 408, 429, 5xx) dice si la cola de
 sincronización debe reintentar (RN-17) e `isConflict` (409) señala el conflicto RN-18.
 
+**Key de la app (02/12/2026, `docs/MOBILE_AUTH_GUIDE.md`).** Toda petición lleva
+`X-API-Key` desde un único punto, `data/remote/auth/ApiKeyInterceptor`, con la key fija de la
+build (`BuildConfig.AGATHA_API_KEY`, de `local.properties` o de la variable de entorno
+`AGATHA_API_KEY`; nunca en el repositorio, y el log de OkHttp la tapa). `ApiAccessMonitor`
+lee cada respuesta: un 401 enciende `updateRequired` y MainActivity muestra
+`UpdateRequiredDialog` ("Actualice la aplicación"); un 403 se registra como error de
+integración. Ninguno se reintenta ni queda en la cola (son 4xx definitivos para
+`isRetryable`). Al abrir la app, `ApiKeyChecker` llama `GET /api/auth/me` para detectarlo de
+entrada.
+
 Los datos de ejemplo **también se traducen**: sus textos son claves `sample_*` en
 `values/` y `values-en/strings.xml`, envueltas en `LocalizedText.Resource`, y lo
 estructurado (tiempos, tipo de sensor, aceleración) son minutos o enums que la UI formatea.

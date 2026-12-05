@@ -2,6 +2,10 @@ package com.hivend.agatha.data.remote
 
 import com.hivend.agatha.BuildConfig
 import com.hivend.agatha.data.remote.alerts.AlertsApi
+import com.hivend.agatha.data.remote.auth.API_KEY_HEADER
+import com.hivend.agatha.data.remote.auth.ApiAccessMonitor
+import com.hivend.agatha.data.remote.auth.ApiKeyInterceptor
+import com.hivend.agatha.data.remote.auth.AuthApi
 import com.hivend.agatha.data.remote.dashboard.DashboardApi
 import com.hivend.agatha.data.remote.devices.DevicesApi
 import dagger.Module
@@ -28,6 +32,10 @@ import retrofit2.create
  * alertas ([AlertsApi]: lista, detalle, clasificación, etiqueta y observaciones). Los
  * repositorios llaman a la API dentro de [apiCall] para recibir un [ApiResult] en lugar de
  * excepciones.
+ *
+ * Toda petición lleva la key de la app (`X-API-Key`, MOBILE_AUTH_GUIDE.md) desde un único
+ * punto, [ApiKeyInterceptor]; la key sale de [BuildConfig.AGATHA_API_KEY] y nunca se escribe en
+ * el log.
  */
 @Module
 @InstallIn(SingletonComponent::class)
@@ -38,16 +46,30 @@ object NetworkModule {
     fun provideJson(): Json = Json {
         ignoreUnknownKeys = true
         explicitNulls = false
+        // Un null donde la app espera un valor con default usa el default en vez de fallar (guía §10).
+        coerceInputValues = true
     }
 
     @Provides
     @Singleton
-    fun provideOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
+    fun provideApiKeyInterceptor(accessMonitor: ApiAccessMonitor): ApiKeyInterceptor =
+        ApiKeyInterceptor(BuildConfig.AGATHA_API_KEY, accessMonitor)
+
+    @Provides
+    @Singleton
+    fun provideOkHttpClient(apiKeyInterceptor: ApiKeyInterceptor): OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
+        .addInterceptor(apiKeyInterceptor)
         .apply {
             if (BuildConfig.DEBUG) {
-                addInterceptor(HttpLoggingInterceptor().setLevel(HttpLoggingInterceptor.Level.BASIC))
+                // Va después del de la key para ver la petición tal como sale; la key se tapa
+                // aunque alguien suba el nivel a HEADERS o BODY.
+                addInterceptor(
+                    HttpLoggingInterceptor()
+                        .setLevel(HttpLoggingInterceptor.Level.BASIC)
+                        .apply { redactHeader(API_KEY_HEADER) },
+                )
             }
         }
         .build()
@@ -71,4 +93,8 @@ object NetworkModule {
     @Provides
     @Singleton
     fun provideDevicesApi(retrofit: Retrofit): DevicesApi = retrofit.create()
+
+    @Provides
+    @Singleton
+    fun provideAuthApi(retrofit: Retrofit): AuthApi = retrofit.create()
 }
