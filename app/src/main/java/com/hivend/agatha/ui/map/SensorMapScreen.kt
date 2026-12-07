@@ -46,7 +46,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.res.stringResource
@@ -68,10 +67,6 @@ import com.hivend.agatha.ui.components.agathaCard
 import com.hivend.agatha.domain.model.TelemetryDevice
 import java.time.Duration
 import java.time.Instant
-import java.time.format.FormatStyle
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
@@ -255,8 +250,6 @@ private fun NodeDetailsSheet(
     inspectionAvailable: Boolean,
     onStartInspection: () -> Unit,
 ) {
-    val configuration = LocalConfiguration.current
-    val locale = configuration.locales[0]
     val deviceInstalled = node.batteryLevel != null || node.lastReportTimestamp != null
     val normalizedPk = node.pk.trim().replace(Regex("^PK\\s*", RegexOption.IGNORE_CASE), "")
     val displayPk = if (normalizedPk.isEmpty()) {
@@ -304,7 +297,7 @@ private fun NodeDetailsSheet(
             )
             NodeDetailRow(
                 stringResource(R.string.map_node_last_reading),
-                node.lastReportTimestamp?.let { formatTimestamp(it, locale) }
+                node.lastReportTimestamp?.let { formatDateTime(it) }
                     ?: stringResource(R.string.map_value_not_available),
             )
         }
@@ -539,10 +532,4 @@ private fun SensorNodeStatus.legendColor(): Color = when (this) {
 private val LEGEND_FLEXIBLE_COLOR = Color(0xFF403A36)
 private val LEGEND_RIVER_COLOR = Color(0xFF35A5D6)
 private val LEGEND_CREEK_COLOR = Color(0xFF74889A)
-
-private fun formatTimestamp(timestamp: java.time.Instant, locale: Locale): String =
-    DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM)
-        .withLocale(locale)
-        .withZone(ZoneId.systemDefault())
-        .format(timestamp)
 
